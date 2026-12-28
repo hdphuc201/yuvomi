@@ -666,7 +666,7 @@
     "test:recurring-scope": "node test/test-recurring-scope.js",
     "test:rrule-ui": "node --loader ./test/test-browser-loader.mjs --test test/test-rrule-ui.js",
     "test:calendar-defaults": "node --test test/test-calendar-defaults.js",
-    "test:calendar-routes": "node --test test/test-calendar-routes.js",
+    "test:calendar-routes": "node --test test/test-calendar-routes.js test/test-calendar-event-end.js",
     "test:calendar-inherited-color": "node --test test/test-calendar-inherited-color.js",
     "test:calendar-structure": "node --test test/test-calendar-structure.js",
     "test:router-table": "node --test test/test-router-table.js",

@@ -363,6 +363,13 @@ const STEPS = [
   ['ev delete hour 25', 'DELETE', () => `${C}/${idOf('ev create start hour 25')}`, NO_BODY],
   ['ev create end empty', 'POST', C, EV({ end_datetime: '' })],
   ['ev create end before start', 'POST', C, EV({ end_datetime: '2026-11-20T08:00' })],
+  async () => {
+    // The route refuses this since #4021. The event it stored before stays in
+    // the table, the way a sync brings one that already ends before it starts:
+    // the rows after it read it, and their ids follow it.
+    const res = await call('POST', C, EV({ end_datetime: '2026-11-20T09:00' }));
+    database().prepare('UPDATE calendar_events SET end_datetime = ? WHERE id = ?').run('2026-11-20T08:00', res.body.data.id);
+  },
   ['ev create color empty', 'POST', C, EV({ color: '' })],
   ['ev create color word', 'POST', C, EV({ color: 'red' })],
   ['ev create icon unknown', 'POST', C, EV({ icon: 'nope' })],

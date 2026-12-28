@@ -17,6 +17,7 @@ import {
   MAX_TITLE,
   MAX_TEXT,
 } from '../../../api/formats.ts';
+import { isEndBeforeStart } from '../../../../public/shared/date.ts';
 import { hasAnyOccurrence, endsBeforeStart } from '../../../services/recurrence.js';
 import { startOrRuleChanged } from '../../../services/outbound-dtstart.js';
 import { resolveProjectedEventRows } from '../../../services/calendar-event-reader.js';
@@ -148,6 +149,15 @@ const SERIES_ENDS_BEFORE_START = 'recurrence_rule: the series ends before the st
 function sendSeriesRefusal(res: any, refusal: string) {
   if (refusal === 'no_occurrence') return sendSeriesWithoutOccurrence(res);
   return res.status(400).json({ error: SERIES_ENDS_BEFORE_START, code: 400, reason: 'calendar_series_ends_before_start' });
+}
+
+/**
+ * EIN TERMIN, DER ENDET, BEVOR ER BEGINNT (#4021), fuer POST und PUT aus einer
+ * Stelle. Der Dialog weist das selbst ab (`isEndBeforeStart`); REST und das
+ * MCP-Werkzeug `create_event` speicherten es bisher.
+ */
+function sendEventEndsBeforeStart(res: any) {
+  return res.status(400).json({ error: 'end_datetime: the event ends before it starts.', code: 400, reason: 'calendar_event_ends_before_start' });
 }
 
 export function registerEventRoutes(router: any) {
@@ -321,6 +331,9 @@ function registerEventCreateRoute(router: any) {
       if (endsBeforeStart(vStart.value!, vRrule.value!)) {
         return res.status(400).json({ error: SERIES_ENDS_BEFORE_START, code: 400, reason: 'calendar_series_ends_before_start' });
       }
+      // Dieselbe Regel wie im Dialog (#4021): beide Werte sind hier schon
+      // Wanduhr des Haushalts, ganztaegig zaehlt nur das Datum.
+      if (isEndBeforeStart(vStart.value!, vEnd.value)) return sendEventEndsBeforeStart(res);
 
       const { all_day = 0 } = req.body;
       const userIds  = parseAssignedTo(req.body.assigned_to);
@@ -732,6 +745,28 @@ function seriesBoundsCheck(row: any, recurrence_rule: any, start_datetime: any, 
   return { regelDanach, startDanach, refusal: null };
 }
 
+/** Ein Wert der Zeile in der Form, die das Formular schickt: Wanduhr des Haushalts. */
+function householdWall(value: any, zone: any) {
+  const text = String(value ?? '');
+  if (!hasExplicitZone(text)) return text;
+  const wall = utcToWall(text, zone);
+  return wall ? `${wall.date}T${wall.time.slice(0, 5)}` : text;
+}
+
+// EIN ENDE VOR DEM BEGINN (#4021): nur wenn DIESE Anfrage Start oder Ende
+// aendert, wie bei der Seriengrenze (#1607). Beide Formulare schicken bei
+// jedem Speichern das ganze Objekt; ein eingelesener Termin, der schon so in
+// der Zeile steht, bleibt bearbeitbar. Verglichen wird in der Wanduhr des
+// Haushalts, die das Formular schickt - ein synchronisierter Termin liegt als
+// Instant in der Zeile, und am rohen Text waere jeder Titel-Edit eine Aenderung.
+function endMovesBeforeStart(row: any, start_datetime: any, end_datetime: any, zone: any) {
+  const startDanach = householdWall(start_datetime ?? row.start_datetime, zone);
+  const endeDanach = householdWall(end_datetime !== undefined ? end_datetime : row.end_datetime, zone);
+  if (!isEndBeforeStart(startDanach, endeDanach)) return false;
+  return startDanach !== householdWall(row.start_datetime, zone)
+    || endeDanach !== householdWall(row.end_datetime, zone);
+}
+
 /** NICHT MITGESCHICKT HEISST: WIE DIE ZEILE (#2940). */
 function eventUpdateTargets(row: any, { vCaldav, vGoogle, vOutlook, vLocalCalendar }: any) {
   const caldavAccountId = vCaldav ? vCaldav.value.accountId : row.target_caldav_account_id;
@@ -779,6 +814,9 @@ function evaluateEventUpdate(input: EventUpdateInput, row: any): any {
     row, recurrence_rule, start_datetime, zoneOpts.zone,
   );
   if (seriesRefusal) return refuse((r) => sendSeriesRefusal(r, seriesRefusal));
+  if (endMovesBeforeStart(row, start_datetime, end_datetime, zoneOpts.zone)) {
+    return refuse((r) => sendEventEndsBeforeStart(r));
+  }
 
   if (replacementRequested && removalRequested) {
     return refuse((r) => r.status(400).json({
